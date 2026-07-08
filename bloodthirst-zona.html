@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>BLOODTHIRST — Mapeo de Zona</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Special+Elite&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0c0a0a;
+    --panel:#161112;
+    --panel-2:#1f1616;
+    --line:#3a2323;
+    --bone:#e9e2d3;
+    --bone-dim:#a89d8c;
+    --blood:#8b1a1a;
+    --blood-bright:#d0263f;
+    --blood-glow:#ff2d3d;
+    --ok:#5a8f5a;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0; height:100%; width:100%;
+    background:var(--bg); color:var(--bone);
+    font-family:'Inter',sans-serif;
+    overflow:hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #map{ position:absolute; inset:0; z-index:1; }
+  #fogCanvas{ position:absolute; inset:0; z-index:2; pointer-events:none; }
+
+  /* darken/tint the map so the UI reads as one world */
+  #map::after{ content:none; }
+  .leaflet-tile-pane{ filter: saturate(0.55) brightness(0.85) contrast(1.05); }
+
+  /* ---- Top bar ---- */
+  .topbar{
+    position:absolute; top:0; left:0; right:0; z-index:500;
+    padding:14px 16px 10px;
+    background:linear-gradient(180deg, rgba(8,6,6,0.95) 10%, rgba(8,6,6,0.0) 100%);
+    pointer-events:none;
+  }
+  .title{
+    font-family:'Special Elite', monospace;
+    font-size:26px; letter-spacing:3px; color:var(--bone);
+    text-shadow: 0 0 12px rgba(255,45,61,0.35), 0 2px 0 #000;
+    margin:0;
+  }
+  .title span{ color:var(--blood-bright); }
+  .subtitle{
+    margin:2px 0 0; font-size:11px; letter-spacing:2px; text-transform:uppercase;
+    color:var(--bone-dim); font-family:'JetBrains Mono',monospace;
+  }
+
+  /* ---- Roadmap strip (ties back to the whiteboard) ---- */
+  .roadmap{
+    position:absolute; top:78px; left:16px; z-index:500;
+    display:flex; gap:6px; pointer-events:none;
+  }
+  .step{
+    font-family:'JetBrains Mono',monospace; font-size:10px; letter-spacing:1px;
+    padding:4px 8px; border-radius:3px; border:1px solid var(--line);
+    background:rgba(22,17,18,0.85); color:var(--bone-dim);
+  }
+  .step.active{
+    color:var(--bone); border-color:var(--blood-bright);
+    box-shadow:0 0 10px rgba(255,45,61,0.25) inset;
+  }
+
+  /* ---- Status pill ---- */
+  .status{
+    position:absolute; top:14px; right:14px; z-index:500;
+    font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px;
+    padding:8px 12px; border-radius:4px;
+    background:rgba(22,17,18,0.92); border:1px solid var(--line);
+    text-align:right; min-width:130px;
+  }
+  .status .dot{ display:inline-block; width:7px;height:7px;border-radius:50%; margin-right:6px; }
+  .dot.live{ background:var(--ok); box-shadow:0 0 6px var(--ok); }
+  .dot.off{ background:#666; }
+  .dot.drawing{ background:var(--blood-glow); box-shadow:0 0 8px var(--blood-glow); animation:pulse 1.1s infinite; }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.35;} }
+
+  /* ---- Bottom control panel ---- */
+  .panel{
+    position:absolute; left:0; right:0; bottom:0; z-index:500;
+    padding:14px 14px calc(16px + env(safe-area-inset-bottom));
+    background:linear-gradient(0deg, rgba(8,6,6,0.97) 30%, rgba(8,6,6,0.0) 100%);
+  }
+  .panel-inner{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:10px;
+    padding:12px;
+    box-shadow:0 -6px 24px rgba(0,0,0,0.5);
+  }
+  .row{ display:flex; gap:8px; }
+  .row + .row{ margin-top:8px; }
+  button{
+    font-family:'Inter',sans-serif; font-weight:600; font-size:13px;
+    border-radius:7px; border:1px solid var(--line);
+    padding:12px 10px; flex:1; cursor:pointer;
+    background:var(--panel-2); color:var(--bone);
+    display:flex; align-items:center; justify-content:center; gap:6px;
+    transition:transform .08s ease, border-color .15s ease;
+  }
+  button:active{ transform:scale(0.96); }
+  button.primary{
+    background:linear-gradient(180deg, var(--blood-bright), var(--blood));
+    border-color:var(--blood-bright); color:#fff;
+  }
+  button.ghost{ background:transparent; color:var(--bone-dim); }
+  button:disabled{ opacity:0.35; cursor:not-allowed; }
+  button.locked{ opacity:0.3; cursor:not-allowed; font-family:'JetBrains Mono',monospace; font-size:10px; }
+
+  .meta{
+    display:flex; justify-content:space-between; align-items:center;
+    font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--bone-dim);
+    padding:2px 4px 10px;
+    border-bottom:1px dashed var(--line); margin-bottom:10px;
+  }
+  .meta b{ color:var(--bone); font-weight:700; }
+
+  .hint{
+    position:absolute; left:50%; top:120px; transform:translateX(-50%);
+    z-index:500; font-family:'JetBrains Mono',monospace; font-size:11px;
+    color:var(--bone); background:rgba(139,26,26,0.9);
+    border:1px solid var(--blood-bright); padding:7px 12px; border-radius:5px;
+    letter-spacing:0.5px; pointer-events:none; white-space:nowrap;
+  }
+
+  .leaflet-control-attribution{
+    background:rgba(12,10,10,0.7) !important; color:#776a6a !important; font-size:9px !important;
+  }
+  .leaflet-control-attribution a{ color:#9a8a8a !important; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+<canvas id="fogCanvas"></canvas>
+
+<div class="topbar">
+  <p class="title">BLOOD<span>THIRST</span></p>
+  <p class="subtitle">Editor de partida — mapeo de zona</p>
+</div>
+
+<div class="roadmap">
+  <div class="step active">1 · ZONA</div>
+  <div class="step active">2 · GENERADORES</div>
+  <div class="step active">3 · SALIDAS</div>
+  <div class="step active">4 · GANCHOS</div>
+</div>
+
+<div class="status" id="statusPill">
+  <div><span class="dot off" id="gpsDot"></span><span id="gpsText">GPS buscando…</span></div>
+  <div id="gpsRetryWrap" style="display:none; margin-top:6px;">
+    <button id="btnGpsRetry" style="padding:6px 8px; font-size:10px;">🔄 Reintentar GPS</button>
+  </div>
+</div>
+
+<div class="hint" id="hint" style="display:none;"></div>
+
+<div class="panel">
+  <div class="panel-inner">
+    <div class="meta">
+      <span>ZONA: <b id="zoneState">sin definir</b></span>
+      <span>⚙ GEN: <b id="genCount">0</b></span>
+      <span>🪝 GANCH: <b id="hookCount">0</b></span>
+      <span>🚪 SALIDAS: <b id="exitCount">0</b></span>
+    </div>
+    <div class="row">
+      <button id="btnLocate" class="ghost">📍 Centrar en mí</button>
+      <button id="btnFog">👣 Modo caminar (niebla)</button>
+    </div>
+    <div class="row">
+      <button id="btnDraw" class="primary">✏️ Dibujar zona</button>
+      <button id="btnClose" disabled>✅ Cerrar zona</button>
+    </div>
+    <div class="row">
+      <button id="btnGen" disabled>⚙ Colocar generador</button>
+      <button id="btnHook" disabled>🪝 Colocar gancho</button>
+    </div>
+    <div class="row">
+      <button id="btnExit" disabled>🚪 Colocar salida</button>
+      <button id="btnReset" class="ghost">🗑️ Reiniciar todo</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function(){
+  var DEFAULT_CENTER = [19.4326, -99.1332]; // fallback: CDMX, replaced once GPS resolves
+  var map = L.map('map', { zoomControl:false, attributionControl:true })
+              .setView(DEFAULT_CENTER, 16);
+
+  L.control.zoom({ position:'bottomright' }).addTo(map);
+
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution:'&copy; OpenStreetMap &copy; CARTO',
+    subdomains:'abcd', maxZoom:20
+  }).addTo(map);
+
+  // ---- state ----
+  var drawing = false;
+  var points = [];        // array of L.LatLng (zone boundary)
+  var zoneClosed = false;
+  var polyline = null;
+  var polygon = null;
+  var markers = [];
+  var userMarker = null;
+  var userLatLng = null;
+
+  var placeMode = null;   // null | 'generator' | 'hook' | 'exit'
+  var generators = [];    // {marker, latlng}
+  var hooks = [];         // {marker, latlng}
+  var exits = [];         // {marker, latlng}
+
+  var fogMode = false;
+  var trail = [];          // array of L.LatLng the player has actually walked
+  var trailLine = null;
+  var lastTrailPoint = null;
+  var fogCanvas = document.getElementById('fogCanvas');
+  var fogCtx = fogCanvas.getContext('2d');
+
+  var gpsDot = document.getElementById('gpsDot');
+  var gpsText = document.getElementById('gpsText');
+  var hint = document.getElementById('hint');
+  var zoneState = document.getElementById('zoneState');
+  var genCount = document.getElementById('genCount');
+  var hookCount = document.getElementById('hookCount');
+  var btnDraw = document.getElementById('btnDraw');
+  var btnClose = document.getElementById('btnClose');
+  var btnReset = document.getElementById('btnReset');
+  var btnLocate = document.getElementById('btnLocate');
+  var btnGen = document.getElementById('btnGen');
+  var btnHook = document.getElementById('btnHook');
+  var btnExit = document.getElementById('btnExit');
+  var exitCount = document.getElementById('exitCount');
+  var btnFog = document.getElementById('btnFog');
+
+  function resizeFogCanvas(){
+    var size = map.getSize();
+    fogCanvas.width = size.x;
+    fogCanvas.height = size.y;
+    redrawFog();
+  }
+  window.addEventListener('resize', resizeFogCanvas);
+
+  function redrawFog(){
+    var w = fogCanvas.width, h = fogCanvas.height;
+    fogCtx.clearRect(0,0,w,h);
+    if(!fogMode) return;
+
+    fogCtx.save();
+    fogCtx.fillStyle = 'rgba(6,4,4,0.94)';
+    fogCtx.fillRect(0,0,w,h);
+
+    var revealPts = trail.slice();
+    if(userLatLng) revealPts.push(userLatLng);
+
+    fogCtx.globalCompositeOperation = 'destination-out';
+    revealPts.forEach(function(ll){
+      var p = map.latLngToContainerPoint(ll);
+      var r = 85;
+      var grad = fogCtx.createRadialGradient(p.x,p.y,0, p.x,p.y,r);
+      grad.addColorStop(0, 'rgba(0,0,0,1)');
+      grad.addColorStop(0.7, 'rgba(0,0,0,0.9)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      fogCtx.fillStyle = grad;
+      fogCtx.beginPath();
+      fogCtx.arc(p.x, p.y, r, 0, Math.PI*2);
+      fogCtx.fill();
+    });
+    fogCtx.restore();
+  }
+
+  function updateTrailLine(){
+    if(trailLine){ map.removeLayer(trailLine); trailLine = null; }
+    if(trail.length >= 2){
+      trailLine = L.polyline(trail, {
+        color:'#ff6a6a', weight:2, opacity:0.6, dashArray:'1 6'
+      }).addTo(map);
+    }
+  }
+
+  map.on('move zoom zoomend moveend', redrawFog);
+
+  function showHint(text){
+    if(!text){ hint.style.display='none'; return; }
+    hint.textContent = text;
+    hint.style.display = 'block';
+  }
+
+  // ---- geolocation (real device GPS) ----
+  var firstFix = true;
+  var geoWatchId = null;
+
+  function handleGeoSuccess(pos){
+    var ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
+    userLatLng = ll;
+    gpsDot.className = 'dot live';
+    gpsText.textContent = 'GPS activo · ±' + Math.round(pos.coords.accuracy) + 'm';
+    document.getElementById('gpsRetryWrap').style.display = 'none';
+
+    if(!userMarker){
+      userMarker = L.circleMarker(ll, {
+        radius:8, color:'#ff2d3d', weight:2, fillColor:'#ff2d3d', fillOpacity:0.55
+      }).addTo(map).bindTooltip('Tú', {permanent:false});
+    } else {
+      userMarker.setLatLng(ll);
+    }
+    if(firstFix){
+      map.setView(ll, 17);
+      firstFix = false;
+    }
+
+    if(fogMode){
+      if(!lastTrailPoint || map.distance(lastTrailPoint, ll) > 4){
+        trail.push(ll);
+        lastTrailPoint = ll;
+        updateTrailLine();
+      }
+    }
+    redrawFog();
+  }
+
+  function handleGeoError(err){
+    gpsDot.className = 'dot off';
+    var msg;
+    switch(err.code){
+      case 1: msg = 'Permiso denegado (código 1)'; break;
+      case 2: msg = 'Ubicación no disponible (código 2)'; break;
+      case 3: msg = 'Tiempo agotado buscando señal (código 3)'; break;
+      default: msg = 'Error desconocido: ' + err.message;
+    }
+    gpsText.textContent = msg;
+    document.getElementById('gpsRetryWrap').style.display = 'block';
+  }
+
+  function startGeo(){
+    if(!navigator.geolocation){
+      gpsText.textContent = 'Navegador sin soporte GPS';
+      return;
+    }
+    if(geoWatchId !== null) navigator.geolocation.clearWatch(geoWatchId);
+    gpsText.textContent = 'GPS buscando…';
+    document.getElementById('gpsRetryWrap').style.display = 'none';
+    // getCurrentPosition first: some mobile webviews resolve this even when
+    // watchPosition alone silently stalls.
+    navigator.geolocation.getCurrentPosition(handleGeoSuccess, handleGeoError, {
+      enableHighAccuracy:true, maximumAge:4000, timeout:10000
+    });
+    geoWatchId = navigator.geolocation.watchPosition(handleGeoSuccess, handleGeoError, {
+      enableHighAccuracy:true, maximumAge:4000, timeout:10000
+    });
+  }
+
+  document.getElementById('btnGpsRetry').addEventListener('click', startGeo);
+  startGeo();
+
+  btnLocate.addEventListener('click', function(){
+    if(userLatLng){ map.setView(userLatLng, 18); }
+    else { showHint('Esperando señal GPS…'); setTimeout(function(){showHint(null);}, 1500); }
+  });
+
+  btnFog.addEventListener('click', function(){
+    fogMode = !fogMode;
+    if(fogMode){
+      drawing = false;
+      exitPlaceMode();
+      btnFog.classList.add('primary');
+      btnFog.textContent = '👁️ Quitar niebla';
+      if(userLatLng && !lastTrailPoint){ trail.push(userLatLng); lastTrailPoint = userLatLng; updateTrailLine(); }
+      showHint('Camina por la zona para revelar el mapa');
+      setTimeout(function(){ if(fogMode) showHint(null); }, 2200);
+    } else {
+      btnFog.classList.remove('primary');
+      btnFog.textContent = '👣 Modo caminar (niebla)';
+      showHint(null);
+    }
+    redrawFog();
+  });
+
+  // ---- shoelace area approx (meters^2), good enough for a park/patio-scale zone ----
+  function polygonAreaM2(latlngs){
+    if(latlngs.length < 3) return 0;
+    var R = 6378137;
+    var toRad = function(d){ return d*Math.PI/180; };
+    var lat0 = toRad(latlngs[0].lat);
+    var pts = latlngs.map(function(p){
+      var x = toRad(p.lng - latlngs[0].lng) * Math.cos(lat0) * R;
+      var y = toRad(p.lat - latlngs[0].lat) * R;
+      return [x,y];
+    });
+    var area = 0;
+    for(var i=0;i<pts.length;i++){
+      var j=(i+1)%pts.length;
+      area += pts[i][0]*pts[j][1] - pts[j][0]*pts[i][1];
+    }
+    return Math.abs(area/2);
+  }
+
+  function formatArea(m2){
+    if(m2 <= 0) return '—';
+    if(m2 > 10000) return (m2/10000).toFixed(2) + ' ha';
+    return Math.round(m2) + ' m²';
+  }
+
+  function redraw(){
+    if(polyline){ map.removeLayer(polyline); polyline=null; }
+    if(polygon){ map.removeLayer(polygon); polygon=null; }
+
+    if(points.length >= 2 && !zoneClosed){
+      polyline = L.polyline(points, {
+        color:'#ff2d3d', weight:3, dashArray:'6 5', opacity:0.9
+      }).addTo(map);
+    }
+    if(zoneClosed && points.length >= 3){
+      polygon = L.polygon(points, {
+        color:'#ff2d3d', weight:3, fillColor:'#8b1a1a', fillOpacity:0.18,
+        dashArray: '2 6'
+      }).addTo(map);
+    }
+
+    zoneState.textContent = zoneClosed
+      ? ('cerrada ✓ · ' + formatArea(polygonAreaM2(points)))
+      : (points.length ? ('dibujando… (' + points.length + ')') : 'sin definir');
+    btnClose.disabled = zoneClosed || points.length < 3;
+    btnGen.disabled = !zoneClosed;
+    btnHook.disabled = !zoneClosed;
+    btnExit.disabled = !zoneClosed;
+    genCount.textContent = generators.length;
+    hookCount.textContent = hooks.length;
+    exitCount.textContent = exits.length;
+  }
+
+  // ---- point-in-polygon (ray casting), fine at neighborhood scale ----
+  function pointInZone(latlng){
+    if(!zoneClosed || points.length < 3) return false;
+    var x = latlng.lng, y = latlng.lat;
+    var inside = false;
+    for(var i=0, j=points.length-1; i<points.length; j=i++){
+      var xi = points[i].lng, yi = points[i].lat;
+      var xj = points[j].lng, yj = points[j].lat;
+      var intersect = ((yi>y) !== (yj>y)) &&
+        (x < (xj-xi) * (y-yi) / (yj-yi) + xi);
+      if(intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function iconFor(type){
+    var isGen = type === 'generator';
+    var isExit = type === 'exit';
+    var emoji = isGen ? '⚙' : (isExit ? '🚪' : '🪝');
+    var ring = isGen ? '#d0263f' : (isExit ? '#5a8f5a' : '#ff2d3d');
+    return L.divIcon({
+      className: '',
+      html: '<div style="' +
+        'width:30px;height:30px;border-radius:50%;' +
+        'background:#1f1616;' +
+        'border:2px solid ' + ring + ';' +
+        'display:flex;align-items:center;justify-content:center;' +
+        'font-size:15px;box-shadow:0 0 8px rgba(255,45,61,0.5);' +
+        '">' + emoji + '</div>',
+      iconSize:[30,30], iconAnchor:[15,15]
+    });
+  }
+
+  function placeObject(type, latlng){
+    var m = L.marker(latlng, { icon: iconFor(type) }).addTo(map);
+    var list = type === 'generator' ? generators : (type === 'exit' ? exits : hooks);
+    var entry = { marker:m, latlng:latlng };
+    list.push(entry);
+    m.on('click', function(){
+      m.remove();
+      var arr = type === 'generator' ? generators : (type === 'exit' ? exits : hooks);
+      var idx = arr.indexOf(entry);
+      if(idx > -1) arr.splice(idx,1);
+      redraw();
+    });
+    redraw();
+  }
+
+  function addPoint(latlng){
+    if(zoneClosed) return;
+    points.push(latlng);
+    var idx = points.length;
+    var m = L.circleMarker(latlng, {
+      radius:5, color:'#fff', weight:1.5, fillColor:'#ff2d3d', fillOpacity:1
+    }).addTo(map).bindTooltip(String(idx), {permanent:false, direction:'top'});
+    markers.push(m);
+    redraw();
+    showHint(points.length < 3
+      ? 'Toca el mapa para marcar los límites de la zona (' + points.length + '/3 mín.)'
+      : 'Sigue marcando o pulsa "Cerrar zona"');
+  }
+
+  function exitPlaceMode(){
+    placeMode = null;
+    btnGen.textContent = '⚙ Colocar generador';
+    btnHook.textContent = '🪝 Colocar gancho';
+    btnExit.textContent = '🚪 Colocar salida';
+    gpsDot.classList.remove('drawing');
+    showHint(null);
+  }
+
+  map.on('click', function(e){
+    if(drawing){ addPoint(e.latlng); return; }
+    if(placeMode){
+      if(!pointInZone(e.latlng)){
+        showHint('⚠ Debe quedar DENTRO de la zona');
+        setTimeout(function(){ if(placeMode) showHint(hintFor(placeMode)); }, 1200);
+        return;
+      }
+      placeObject(placeMode, e.latlng);
+    }
+  });
+
+  function hintFor(mode){
+    if(mode === 'generator') return 'Toca dentro de la zona para colocar un generador';
+    if(mode === 'exit') return 'Toca dentro de la zona para colocar una salida';
+    return 'Toca dentro de la zona para colocar un gancho';
+  }
+
+  btnDraw.addEventListener('click', function(){
+    if(zoneClosed) return;
+    exitPlaceMode();
+    if(fogMode){ fogMode = false; btnFog.classList.remove('primary'); btnFog.textContent = '👣 Modo caminar (niebla)'; redrawFog(); }
+    drawing = !drawing;
+    btnDraw.textContent = drawing ? '✋ Dejar de dibujar' : '✏️ Dibujar zona';
+    gpsDot.classList.toggle('drawing', drawing);
+    if(drawing){
+      showHint('Toca el mapa para marcar los límites de la zona');
+    } else {
+      showHint(null);
+    }
+  });
+
+  btnGen.addEventListener('click', function(){
+    if(!zoneClosed) return;
+    drawing = false;
+    if(fogMode){ fogMode = false; btnFog.classList.remove('primary'); btnFog.textContent = '👣 Modo caminar (niebla)'; redrawFog(); }
+    if(placeMode === 'generator'){ exitPlaceMode(); return; }
+    placeMode = 'generator';
+    btnGen.textContent = '✋ Dejar de colocar';
+    btnHook.textContent = '🪝 Colocar gancho';
+    btnExit.textContent = '🚪 Colocar salida';
+    gpsDot.classList.add('drawing');
+    showHint('Toca dentro de la zona para colocar un generador');
+  });
+
+  btnHook.addEventListener('click', function(){
+    if(!zoneClosed) return;
+    drawing = false;
+    if(fogMode){ fogMode = false; btnFog.classList.remove('primary'); btnFog.textContent = '👣 Modo caminar (niebla)'; redrawFog(); }
+    if(placeMode === 'hook'){ exitPlaceMode(); return; }
+    placeMode = 'hook';
+    btnHook.textContent = '✋ Dejar de colocar';
+    btnGen.textContent = '⚙ Colocar generador';
+    btnExit.textContent = '🚪 Colocar salida';
+    gpsDot.classList.add('drawing');
+    showHint('Toca dentro de la zona para colocar un gancho');
+  });
+
+  btnExit.addEventListener('click', function(){
+    if(!zoneClosed) return;
+    drawing = false;
+    if(fogMode){ fogMode = false; btnFog.classList.remove('primary'); btnFog.textContent = '👣 Modo caminar (niebla)'; redrawFog(); }
+    if(placeMode === 'exit'){ exitPlaceMode(); return; }
+    placeMode = 'exit';
+    btnExit.textContent = '✋ Dejar de colocar';
+    btnGen.textContent = '⚙ Colocar generador';
+    btnHook.textContent = '🪝 Colocar gancho';
+    gpsDot.classList.add('drawing');
+    showHint('Toca dentro de la zona para colocar una salida');
+  });
+
+  btnClose.addEventListener('click', function(){
+    if(points.length < 3) return;
+    zoneClosed = true;
+    drawing = false;
+    btnDraw.textContent = '✏️ Dibujar zona';
+    btnDraw.disabled = true;
+    gpsDot.classList.remove('drawing');
+    showHint(null);
+    redraw();
+  });
+
+  btnReset.addEventListener('click', function(){
+    points = [];
+    zoneClosed = false;
+    drawing = false;
+    btnDraw.disabled = false;
+    btnDraw.textContent = '✏️ Dibujar zona';
+    markers.forEach(function(m){ map.removeLayer(m); });
+    markers = [];
+    generators.forEach(function(g){ g.marker.remove(); });
+    hooks.forEach(function(h){ h.marker.remove(); });
+    exits.forEach(function(x){ x.marker.remove(); });
+    generators = [];
+    hooks = [];
+    exits = [];
+    trail = [];
+    lastTrailPoint = null;
+    if(trailLine){ map.removeLayer(trailLine); trailLine = null; }
+    exitPlaceMode();
+    showHint(null);
+    redraw();
+    redrawFog();
+  });
+
+  redraw();
+  map.whenReady(function(){ resizeFogCanvas(); });
+})();
+</script>
+</body>
+</html>
