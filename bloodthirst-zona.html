@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>BLOODTHIRST — Mapeo de Zona</title>
+<title>BLOODTHIRST — Editor de partida</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Special+Elite&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
@@ -31,9 +31,47 @@
   #map{ position:absolute; inset:0; z-index:1; }
   #fogCanvas{ position:absolute; inset:0; z-index:2; pointer-events:none; }
 
-  /* darken/tint the map so the UI reads as one world */
-  #map::after{ content:none; }
   .leaflet-tile-pane{ filter: saturate(0.55) brightness(0.85) contrast(1.05); }
+
+  /* ---- Lobby overlay ---- */
+  .lobby-overlay{
+    position:fixed; inset:0; z-index:1000;
+    background:radial-gradient(ellipse at 50% 20%, #1a1010 0%, #08050505 60%, #050303 100%);
+    display:flex; align-items:center; justify-content:center; padding:20px;
+  }
+  .lobby-card{
+    width:100%; max-width:360px; background:var(--panel);
+    border:1px solid var(--line); border-radius:14px; padding:24px 20px;
+    box-shadow:0 12px 40px rgba(0,0,0,0.6);
+  }
+  .lobby-card h1{
+    font-family:'Special Elite', monospace; font-size:28px; letter-spacing:3px;
+    margin:0 0 4px; text-align:center; text-shadow:0 0 14px rgba(255,45,61,0.4);
+  }
+  .lobby-card h1 span{ color:var(--blood-bright); }
+  .lobby-sub{
+    text-align:center; font-family:'JetBrains Mono',monospace; font-size:10px;
+    letter-spacing:2px; color:var(--bone-dim); text-transform:uppercase; margin:0 0 20px;
+  }
+  .lobby-card input{
+    width:100%; padding:12px 12px; border-radius:8px; border:1px solid var(--line);
+    background:var(--panel-2); color:var(--bone); font-family:'Inter',sans-serif;
+    font-size:14px; margin-bottom:10px; outline:none;
+  }
+  .lobby-card input:focus{ border-color:var(--blood-bright); }
+  .lobby-divider{
+    text-align:center; font-family:'JetBrains Mono',monospace; font-size:10px;
+    color:var(--bone-dim); letter-spacing:2px; margin:14px 0;
+  }
+  .lobby-row{ display:flex; gap:8px; }
+  .lobby-error{
+    color:var(--blood-glow); font-size:12px; text-align:center; min-height:16px; margin:10px 0 0;
+    font-family:'JetBrains Mono',monospace;
+  }
+  .lobby-code-display{
+    text-align:center; font-family:'JetBrains Mono',monospace; font-size:40px; font-weight:700;
+    letter-spacing:8px; color:#fff; margin:10px 0; text-shadow:0 0 16px rgba(255,45,61,0.5);
+  }
 
   /* ---- Top bar ---- */
   .topbar{
@@ -54,7 +92,7 @@
     color:var(--bone-dim); font-family:'JetBrains Mono',monospace;
   }
 
-  /* ---- Roadmap strip (ties back to the whiteboard) ---- */
+  /* ---- Roadmap strip ---- */
   .roadmap{
     position:absolute; top:78px; left:16px; z-index:500;
     display:flex; gap:6px; pointer-events:none;
@@ -69,9 +107,12 @@
     box-shadow:0 0 10px rgba(255,45,61,0.25) inset;
   }
 
-  /* ---- Status pill ---- */
-  .status{
+  /* ---- Right stack: status + roster ---- */
+  .rightStack{
     position:absolute; top:14px; right:14px; z-index:500;
+    display:flex; flex-direction:column; gap:8px; align-items:flex-end;
+  }
+  .status{
     font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px;
     padding:8px 12px; border-radius:4px;
     background:rgba(22,17,18,0.92); border:1px solid var(--line);
@@ -120,8 +161,14 @@
     font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--bone-dim);
     padding:2px 4px 10px;
     border-bottom:1px dashed var(--line); margin-bottom:10px;
+    flex-wrap:wrap; gap:4px;
   }
   .meta b{ color:var(--bone); font-weight:700; }
+
+  .viewer-note{
+    font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--bone-dim);
+    text-align:center; padding:8px 0;
+  }
 
   .hint{
     position:absolute; left:50%; top:120px; transform:translateX(-50%);
@@ -139,12 +186,29 @@
 </head>
 <body>
 
+<div class="lobby-overlay" id="lobby">
+  <div class="lobby-card">
+    <h1>BLOOD<span>THIRST</span></h1>
+    <p class="lobby-sub">Crea o únete a una partida</p>
+    <input id="nameInput" placeholder="Tu nombre" maxlength="18" />
+    <div class="lobby-row">
+      <button id="btnCreateGame" class="primary">🩸 Crear partida</button>
+    </div>
+    <div class="lobby-divider">— o —</div>
+    <div class="lobby-row">
+      <input id="codeInput" placeholder="CÓDIGO" maxlength="4" style="text-transform:uppercase;" />
+      <button id="btnJoinGame">Unirse</button>
+    </div>
+    <p class="lobby-error" id="lobbyError"></p>
+  </div>
+</div>
+
 <div id="map"></div>
 <canvas id="fogCanvas"></canvas>
 
 <div class="topbar">
   <p class="title">BLOOD<span>THIRST</span></p>
-  <p class="subtitle">Editor de partida — mapeo de zona</p>
+  <p class="subtitle" id="subtitle">Editor de partida — mapeo de zona</p>
 </div>
 
 <div class="roadmap">
@@ -154,10 +218,16 @@
   <div class="step active">4 · GANCHOS</div>
 </div>
 
-<div class="status" id="statusPill">
-  <div><span class="dot off" id="gpsDot"></span><span id="gpsText">GPS buscando…</span></div>
-  <div id="gpsRetryWrap" style="display:none; margin-top:6px;">
-    <button id="btnGpsRetry" style="padding:6px 8px; font-size:10px;">🔄 Reintentar GPS</button>
+<div class="rightStack">
+  <div class="status" id="statusPill">
+    <div><span class="dot off" id="gpsDot"></span><span id="gpsText">GPS buscando…</span></div>
+    <div id="gpsRetryWrap" style="display:none; margin-top:6px;">
+      <button id="btnGpsRetry" style="padding:6px 8px; font-size:10px;">🔄 Reintentar GPS</button>
+    </div>
+  </div>
+  <div class="status" id="rosterPanel" style="text-align:left; display:none;">
+    <div style="font-family:'JetBrains Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--bone-dim); margin-bottom:4px;">JUGADORES</div>
+    <div id="rosterList"></div>
   </div>
 </div>
 
@@ -171,28 +241,198 @@
       <span>🪝 GANCH: <b id="hookCount">0</b></span>
       <span>🚪 SALIDAS: <b id="exitCount">0</b></span>
     </div>
-    <div class="row">
-      <button id="btnLocate" class="ghost">📍 Centrar en mí</button>
-      <button id="btnFog">👣 Modo caminar (niebla)</button>
+    <div id="editorRows">
+      <div class="row">
+        <button id="btnLocate" class="ghost">📍 Centrar en mí</button>
+        <button id="btnFog">👣 Modo caminar (niebla)</button>
+      </div>
+      <div class="row">
+        <button id="btnDraw" class="primary">✏️ Dibujar zona</button>
+        <button id="btnClose" disabled>✅ Cerrar zona</button>
+      </div>
+      <div class="row">
+        <button id="btnGen" disabled>⚙ Colocar generador</button>
+        <button id="btnHook" disabled>🪝 Colocar gancho</button>
+      </div>
+      <div class="row">
+        <button id="btnExit" disabled>🚪 Colocar salida</button>
+        <button id="btnReset" class="ghost">🗑️ Reiniciar todo</button>
+      </div>
     </div>
-    <div class="row">
-      <button id="btnDraw" class="primary">✏️ Dibujar zona</button>
-      <button id="btnClose" disabled>✅ Cerrar zona</button>
-    </div>
-    <div class="row">
-      <button id="btnGen" disabled>⚙ Colocar generador</button>
-      <button id="btnHook" disabled>🪝 Colocar gancho</button>
-    </div>
-    <div class="row">
-      <button id="btnExit" disabled>🚪 Colocar salida</button>
-      <button id="btnReset" class="ghost">🗑️ Reiniciar todo</button>
-    </div>
+    <div id="viewerNote" class="viewer-note" style="display:none;">👁 Modo espectador — solo el anfitrión edita el mapa</div>
   </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
 (function(){
+  // ---- Firebase (wrapped so a failure here never breaks the map/GPS) ----
+  var firebaseConfig = {
+    apiKey: "AIzaSyBN-vnzVKSOesq1NY-5ck8UbaKkmt29Obo",
+    authDomain: "bloodthirstgame-b92d7.firebaseapp.com",
+    projectId: "bloodthirstgame-b92d7",
+    storageBucket: "bloodthirstgame-b92d7.firebasestorage.app",
+    messagingSenderId: "810238645126",
+    appId: "1:810238645126:web:ae7a8958b343e70d2b5207"
+  };
+  var db = null;
+  var firebaseReady = false;
+  try{
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+    firebaseReady = true;
+  }catch(fbErr){
+    console.error('Firebase init failed:', fbErr);
+    firebaseReady = false;
+  }
+
+  var gameCode = null;
+  var isHost = false;
+  var playerId = null;
+  var playerName = '';
+  var myStatus = 'vivo';
+  var levelUnsub = null;
+  var rosterUnsub = null;
+  var applyingRemote = false; // guard to avoid re-pushing while applying incoming data
+
+  function genCode(){
+    var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    var out = '';
+    for(var i=0;i<4;i++) out += chars[Math.floor(Math.random()*chars.length)];
+    return out;
+  }
+  function genId(){ return 'p_' + Math.random().toString(36).slice(2,10); }
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+
+  var lobby = document.getElementById('lobby');
+  var lobbyError = document.getElementById('lobbyError');
+  var nameInput = document.getElementById('nameInput');
+  var codeInput = document.getElementById('codeInput');
+  var subtitle = document.getElementById('subtitle');
+  var rosterPanel = document.getElementById('rosterPanel');
+  var rosterList = document.getElementById('rosterList');
+  var viewerNote = document.getElementById('viewerNote');
+  var editorRows = document.getElementById('editorRows');
+
+  function showLobbyError(msg){ lobbyError.textContent = msg; }
+
+  if(!firebaseReady){
+    showLobbyError('⚠ No se pudo conectar al servidor multijugador. Puedes seguir en modo un jugador.');
+    var offlineBtn = document.createElement('button');
+    offlineBtn.textContent = '🗺️ Continuar sin conexión (un jugador)';
+    offlineBtn.className = 'ghost';
+    offlineBtn.style.marginTop = '10px';
+    offlineBtn.addEventListener('click', function(){
+      isHost = true;
+      gameCode = null;
+      playerName = nameInput.value.trim() || 'Jugador';
+      lobby.style.display = 'none';
+      subtitle.textContent = 'Modo un jugador (sin conexión)';
+    });
+    document.querySelector('.lobby-card').appendChild(offlineBtn);
+  }
+
+  document.getElementById('btnCreateGame').addEventListener('click', function(){
+    if(!firebaseReady){ showLobbyError('⚠ Sin conexión al servidor. Usa el botón de "un jugador" abajo.'); return; }
+    var name = nameInput.value.trim();
+    if(!name){ showLobbyError('Escribe tu nombre primero'); return; }
+    showLobbyError('Creando partida…');
+    var code = genCode();
+    playerId = genId();
+    playerName = name;
+    db.collection('games').doc(code).set({
+      zonePoints:[], zoneClosed:false, generators:[], hooks:[], exits:[],
+      createdAt: Date.now(), hostId: playerId
+    }).then(function(){
+      gameCode = code;
+      isHost = true;
+      joinPlayersCollection();
+      enterGame();
+    }).catch(function(err){
+      showLobbyError('Error creando partida: ' + err.message);
+    });
+  });
+
+  document.getElementById('btnJoinGame').addEventListener('click', function(){
+    if(!firebaseReady){ showLobbyError('⚠ Sin conexión al servidor. Usa el botón de "un jugador" abajo.'); return; }
+    var name = nameInput.value.trim();
+    var code = codeInput.value.trim().toUpperCase();
+    if(!name){ showLobbyError('Escribe tu nombre primero'); return; }
+    if(code.length < 4){ showLobbyError('El código tiene 4 caracteres'); return; }
+    showLobbyError('Buscando partida…');
+    db.collection('games').doc(code).get().then(function(doc){
+      if(!doc.exists){ showLobbyError('Código no encontrado'); return; }
+      gameCode = code;
+      isHost = false;
+      playerId = genId();
+      playerName = name;
+      applyRemoteLevel(doc.data());
+      subscribeToLevel();
+      joinPlayersCollection();
+      enterGame();
+    }).catch(function(err){
+      showLobbyError('Error: ' + err.message);
+    });
+  });
+
+  function joinPlayersCollection(){
+    db.collection('games').doc(gameCode).collection('players').doc(playerId).set({
+      name: playerName, status: 'vivo', joinedAt: Date.now()
+    });
+    rosterUnsub = db.collection('games').doc(gameCode).collection('players')
+      .onSnapshot(function(snap){ renderRoster(snap.docs); });
+  }
+
+  function subscribeToLevel(){
+    levelUnsub = db.collection('games').doc(gameCode).onSnapshot(function(doc){
+      if(doc.exists) applyRemoteLevel(doc.data());
+    });
+  }
+
+  function enterGame(){
+    lobby.style.display = 'none';
+    subtitle.textContent = 'Código: ' + gameCode + ' · ' + (isHost ? 'Anfitrión' : 'Espectador') + ' · ' + playerName;
+    rosterPanel.style.display = 'block';
+    if(!isHost){
+      editorRows.style.display = 'none';
+      viewerNote.style.display = 'block';
+    }
+  }
+
+  function renderRoster(docs){
+    var html = '';
+    docs.forEach(function(d){
+      var p = d.data();
+      var icon = p.status === 'muerto' ? '☠️' : (p.status === 'enganchado' ? '⚠️' : '✅');
+      var isMe = d.id === playerId;
+      if(isMe) myStatus = p.status || 'vivo';
+      html += '<div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:3px 0;'
+        + (isMe ? 'color:#fff;' : 'color:var(--bone-dim);') + '">'
+        + '<span style="max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
+        + escapeHtml(p.name || '?') + (isMe ? ' (tú)' : '') + '</span>'
+        + '<span' + (isMe ? ' id="myStatusIcon" style="cursor:pointer;"' : '') + '>' + icon + '</span>'
+        + '</div>';
+    });
+    rosterList.innerHTML = html || '<div style="color:var(--bone-dim);">nadie más aún</div>';
+    var myIcon = document.getElementById('myStatusIcon');
+    if(myIcon) myIcon.addEventListener('click', cycleMyStatus);
+  }
+
+  function cycleMyStatus(){
+    var order = ['vivo','enganchado','muerto'];
+    var idx = (order.indexOf(myStatus) + 1) % order.length;
+    myStatus = order[idx];
+    db.collection('games').doc(gameCode).collection('players').doc(playerId)
+      .set({ status: myStatus }, { merge:true });
+  }
+
+  // ================= MAP + EDITOR =================
   var DEFAULT_CENTER = [19.4326, -99.1332]; // fallback: CDMX, replaced once GPS resolves
   var map = L.map('map', { zoomControl:false, attributionControl:true })
               .setView(DEFAULT_CENTER, 16);
@@ -349,8 +589,6 @@
     if(geoWatchId !== null) navigator.geolocation.clearWatch(geoWatchId);
     gpsText.textContent = 'GPS buscando…';
     document.getElementById('gpsRetryWrap').style.display = 'none';
-    // getCurrentPosition first: some mobile webviews resolve this even when
-    // watchPosition alone silently stalls.
     navigator.geolocation.getCurrentPosition(handleGeoSuccess, handleGeoError, {
       enableHighAccuracy:true, maximumAge:4000, timeout:10000
     });
@@ -410,6 +648,46 @@
     return Math.round(m2) + ' m²';
   }
 
+  // ---- Firebase sync helpers ----
+  function levelToPlainData(){
+    return {
+      zonePoints: points.map(function(p){ return {lat:p.lat, lng:p.lng}; }),
+      zoneClosed: zoneClosed,
+      generators: generators.map(function(g){ return {lat:g.latlng.lat, lng:g.latlng.lng}; }),
+      hooks: hooks.map(function(h){ return {lat:h.latlng.lat, lng:h.latlng.lng}; }),
+      exits: exits.map(function(x){ return {lat:x.latlng.lat, lng:x.latlng.lng}; }),
+      updatedAt: Date.now()
+    };
+  }
+
+  function pushLevelToFirebase(){
+    if(!isHost || !gameCode || applyingRemote) return;
+    db.collection('games').doc(gameCode).set(levelToPlainData(), { merge:true })
+      .catch(function(e){ console.error('sync error', e); });
+  }
+
+  function clearLocalObjects(){
+    markers.forEach(function(m){ map.removeLayer(m); }); markers = [];
+    generators.forEach(function(g){ g.marker.remove(); }); generators = [];
+    hooks.forEach(function(h){ h.marker.remove(); }); hooks = [];
+    exits.forEach(function(x){ x.marker.remove(); }); exits = [];
+    if(polyline){ map.removeLayer(polyline); polyline = null; }
+    if(polygon){ map.removeLayer(polygon); polygon = null; }
+  }
+
+  function applyRemoteLevel(data){
+    if(isHost) return; // host is the source of truth, never overwritten by its own doc
+    applyingRemote = true;
+    clearLocalObjects();
+    points = (data.zonePoints || []).map(function(p){ return L.latLng(p.lat, p.lng); });
+    zoneClosed = !!data.zoneClosed;
+    (data.generators || []).forEach(function(p){ placeObject('generator', L.latLng(p.lat, p.lng)); });
+    (data.hooks || []).forEach(function(p){ placeObject('hook', L.latLng(p.lat, p.lng)); });
+    (data.exits || []).forEach(function(p){ placeObject('exit', L.latLng(p.lat, p.lng)); });
+    redraw();
+    applyingRemote = false;
+  }
+
   function redraw(){
     if(polyline){ map.removeLayer(polyline); polyline=null; }
     if(polygon){ map.removeLayer(polygon); polygon=null; }
@@ -436,6 +714,8 @@
     genCount.textContent = generators.length;
     hookCount.textContent = hooks.length;
     exitCount.textContent = exits.length;
+
+    pushLevelToFirebase();
   }
 
   // ---- point-in-polygon (ray casting), fine at neighborhood scale ----
@@ -477,13 +757,14 @@
     var entry = { marker:m, latlng:latlng };
     list.push(entry);
     m.on('click', function(){
+      if(!isHost) return; // only the host can delete placed objects
       m.remove();
       var arr = type === 'generator' ? generators : (type === 'exit' ? exits : hooks);
       var idx = arr.indexOf(entry);
       if(idx > -1) arr.splice(idx,1);
       redraw();
     });
-    redraw();
+    return entry;
   }
 
   function addPoint(latlng){
@@ -510,6 +791,7 @@
   }
 
   map.on('click', function(e){
+    if(!isHost) return;
     if(drawing){ addPoint(e.latlng); return; }
     if(placeMode){
       if(!pointInZone(e.latlng)){
@@ -518,6 +800,7 @@
         return;
       }
       placeObject(placeMode, e.latlng);
+      redraw();
     }
   });
 
@@ -597,14 +880,7 @@
     drawing = false;
     btnDraw.disabled = false;
     btnDraw.textContent = '✏️ Dibujar zona';
-    markers.forEach(function(m){ map.removeLayer(m); });
-    markers = [];
-    generators.forEach(function(g){ g.marker.remove(); });
-    hooks.forEach(function(h){ h.marker.remove(); });
-    exits.forEach(function(x){ x.marker.remove(); });
-    generators = [];
-    hooks = [];
-    exits = [];
+    clearLocalObjects();
     trail = [];
     lastTrailPoint = null;
     if(trailLine){ map.removeLayer(trailLine); trailLine = null; }
@@ -614,7 +890,6 @@
     redrawFog();
   });
 
-  redraw();
   map.whenReady(function(){ resizeFogCanvas(); });
 })();
 </script>
